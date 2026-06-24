@@ -10,6 +10,19 @@ Upload a **reel, post, carousel, or story**. An agent analyzes it and automatica
 
 > Out of the box it runs in **demo mode** (no keys required) so you can see the full flow. Add API keys to switch the AI and each platform to **live**.
 
+## Deploy to Vercel (get a public URL — no install needed)
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/thebigbangmarketinn-lab/feat-captionpilot-social-agent)
+
+1. Click the button above (or go to [vercel.com/new](https://vercel.com/new)).
+2. Sign in with **GitHub** and authorize Vercel to access this repository.
+3. Select **feat-captionpilot-social-agent** and click **Import**.
+4. Framework is auto-detected as **Next.js** — no build settings to change.
+5. (Optional) Under **Environment Variables**, add `OPENAI_API_KEY` for real AI captions. You can skip this; the app deploys and runs in demo mode without it.
+6. Click **Deploy**. After ~1 minute you'll get a public URL like `https://feat-captionpilot-social-agent.vercel.app`.
+
+Every later push to `main` redeploys automatically.
+
 ## Run locally
 
 ```bash
