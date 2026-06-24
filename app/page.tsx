@@ -33,6 +33,57 @@ const TONES: { id: Tone; label: string }[] = [
   { id: "minimal", label: "Minimal" },
 ];
 
+/**
+ * Safely parse a fetch Response. Hosting platforms can return a plain-text
+ * error (e.g. "Request Entity Too Large") that is NOT JSON; parsing it blindly
+ * throws a confusing "Unexpected token" error. This reads the body once and
+ * falls back to a readable message.
+ */
+async function parseResponse(res: Response): Promise<any> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const snippet = text.trim().slice(0, 140);
+    if (res.status === 413 || /too large|entity too large/i.test(snippet)) {
+      return {
+        error:
+          "Upload is too large for the server (max ~4.5MB after compression). Try a smaller image, or a video — videos are analyzed by metadata.",
+      };
+    }
+    return { error: snippet || `Request failed (HTTP ${res.status}).` };
+  }
+}
+
+/**
+ * Downscale + recompress an image in the browser to a small JPEG so the upload
+ * stays well under the serverless body limit. Returns null if it can't process.
+ */
+async function compressImage(file: File): Promise<Blob | null> {
+  if (!file.type.startsWith("image/")) return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const width = Math.round(bitmap.width * scale);
+    const height = Math.round(bitmap.height * scale);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+
+    return await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", 0.82)
+    );
+  } catch {
+    return null;
+  }
+}
+
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -105,12 +156,21 @@ export default function Home() {
     setPublishResults(null);
     try {
       const fd = new FormData();
-      fd.append("file", file);
       fd.append("mediaKind", mediaKind);
       fd.append("tone", tone);
       fd.append("hint", hint);
+      fd.append("fileName", file.name);
+      fd.append("mimeType", file.type || "");
+
+      // Only send pixels for images, and only after compressing them. Videos
+      // are analyzed by metadata, so we never upload the (large) raw bytes.
+      if (file.type.startsWith("image/")) {
+        const compressed = await compressImage(file);
+        if (compressed) fd.append("image", compressed, "image.jpg");
+      }
+
       const res = await fetch("/api/analyze", { method: "POST", body: fd });
-      const data = await res.json();
+      const data = await parseResponse(res);
       if (!res.ok) throw new Error(data.error || "Analysis failed.");
       setResult(data as AnalysisResult);
       setCaption((data as AnalysisResult).caption);
@@ -149,7 +209,7 @@ export default function Home() {
           mediaKind,
         }),
       });
-      const data = await res.json();
+      const data = await parseResponse(res);
       if (!res.ok) throw new Error(data.error || "Publish failed.");
       setPublishResults(data.results as PublishResult[]);
     } catch (e) {
@@ -502,7 +562,7 @@ function Dropzone({
           <div className="text-4xl">🖼️🎬</div>
           <p className="mt-3 font-medium">Drag &amp; drop or click to upload</p>
           <p className="mt-1 text-xs text-slate-500">
-            Images &amp; videos · up to 25MB
+            Images are auto-compressed · videos analyzed by metadata
           </p>
         </button>
       )}

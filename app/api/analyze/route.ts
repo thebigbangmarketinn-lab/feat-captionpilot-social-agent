@@ -8,42 +8,48 @@ export const maxDuration = 60;
 const VALID_KINDS: MediaKind[] = ["reel", "post", "carousel", "story"];
 const VALID_TONES: Tone[] = ["fun", "professional", "inspirational", "bold", "minimal"];
 
+// Hosting platforms (e.g. Vercel) cap serverless request bodies at ~4.5MB.
+// The client compresses images before upload and never sends raw video bytes,
+// so the payload that reaches here is small. We still guard defensively.
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
 export async function POST(req: NextRequest) {
   try {
     const form = await req.formData();
-    const file = form.get("file");
+
     const mediaKind = String(form.get("mediaKind") || "post") as MediaKind;
     const tone = String(form.get("tone") || "fun") as Tone;
     const hint = String(form.get("hint") || "").slice(0, 300);
+    const fileName = String(form.get("fileName") || "upload");
+    const mimeType = String(form.get("mimeType") || "application/octet-stream");
 
-    if (!(file instanceof File)) {
-      return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
-    }
     if (!VALID_KINDS.includes(mediaKind)) {
       return NextResponse.json({ error: "Invalid media kind." }, { status: 400 });
     }
 
-    // Cap at 25MB to keep things snappy.
-    if (file.size > 25 * 1024 * 1024) {
-      return NextResponse.json(
-        { error: "File too large. Max 25MB." },
-        { status: 413 }
-      );
-    }
-
-    const mimeType = file.type || "application/octet-stream";
-
-    // Build an image data URL only for images (for the vision model).
+    // Optional: a small, client-compressed image for vision analysis.
+    // Videos are intentionally NOT uploaded (analyzed by metadata instead).
+    const image = form.get("image");
     let imageDataUrl: string | undefined;
-    if (mimeType.startsWith("image/")) {
-      const buf = Buffer.from(await file.arrayBuffer());
-      imageDataUrl = `data:${mimeType};base64,${buf.toString("base64")}`;
+
+    if (image instanceof File && image.type.startsWith("image/")) {
+      if (image.size > MAX_IMAGE_BYTES) {
+        return NextResponse.json(
+          {
+            error:
+              "Image is still too large after compression. Try a smaller image.",
+          },
+          { status: 413 }
+        );
+      }
+      const buf = Buffer.from(await image.arrayBuffer());
+      imageDataUrl = `data:${image.type};base64,${buf.toString("base64")}`;
     }
 
     const input: AnalysisInput = {
       mediaKind,
       mimeType,
-      fileName: file.name,
+      fileName,
       hint: hint || undefined,
       tone: VALID_TONES.includes(tone) ? tone : "fun",
       imageDataUrl,
